@@ -10,7 +10,7 @@ import {
 import { SearchFilters } from '../components/SearchFilters';
 import { EmptyState } from '../components/ui';
 import styles from './SearchPage.module.css';
-import { ResultList } from '../components/ResultList';
+import { SearchResultsSection } from '../components/SearchResultsSection';
 
 export function SearchPage() {
   const [options, setOptions] = useState<SearchOptionsResponse | null>(null);
@@ -72,13 +72,11 @@ export function SearchPage() {
   }
 
   // Fluxo 5c: remove o critério sugerido quando não há resultados e refaz a busca
-  /* Será usado ao integrar o ResultList do João Pedro, que chamará essa função quando o usuário clicar no botão de remover sugestão.
   function handleRemoveSuggestedFilter(fieldToRemove: string) {
     const updatedFilters = { ...filters };
     delete updatedFilters[fieldToRemove as keyof FiltersType];
     handleFiltersChange(updatedFilters);
   }
-    */
 
 
   return (
@@ -115,42 +113,19 @@ export function SearchPage() {
         />
       )}
 
-      {searchError && (
-        <EmptyState
-          title="Não foi possível concluir a busca"
-          description={searchError}
-          action={{
-            label: 'Tentar novamente',
-            onClick: () => executeSearch(filters),
-          }}
-        />
-      )}  
-
-      {/* Estado inicial antes da primeira busca */}
-      {!hasSearched && !isSearching && !searchError && options && (
-        <EmptyState
-          title="O que você está planejando?"
-          description="Selecione os critérios desejados acima ou clique em Buscar para listar todos os restaurantes disponíveis."
-        />
-      )}
-
-      {/* Área de integração com os resultados */}
-      {hasSearched && searchResult && !searchError && (
+      {options && (
         <section className={styles.resultsSection} aria-live="polite">
-          {hasSearched && searchResult && !searchError && (
-            <section className={styles.resultsSection} aria-live="polite">
-              <ResultList
-                ordering={searchResult.ordering}
-                results={searchResult.results}
-              />
-            </section>
-          )}
-          <p className={styles.statusText}>
-            Ordenação: <strong>{searchResult.ordering}</strong> —{' '}
-            {searchResult.results.length} restaurante(s) encontrado(s).
-          </p>
+          <SearchResultsSection
+            hasSearched={hasSearched}
+            isSearching={isSearching}
+            error={searchError}
+            data={searchResult}
+            onRetry={() => executeSearch(filters)}
+            onRemoveSuggestion={handleRemoveSuggestedFilter}
+          />
         </section>
       )}
+
     </main>
   );
   
