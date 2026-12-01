@@ -1,4 +1,4 @@
-/* Design system: .emr-chip, .emr-chip-group */
+
 .root {
   display: inline-flex;
   align-items: center;
@@ -10,6 +10,7 @@
   color: var(--ink);
   font: 400 13px/18px var(--font-sans);
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
 }
 
 .root:focus-visible {
@@ -22,6 +23,12 @@
   border-color: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+}
+
+.root:hover:not([aria-pressed='true']) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
 }
 
 .group {
