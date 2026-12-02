@@ -15,6 +15,7 @@
 .title {
   margin: 0;
   font: 700 20px/26px var(--font-display);
+  color: var(--ink);
 }
 
 .text {

@@ -1,64 +1,129 @@
+// src/api/client.ts
+import mockData from './mock.json';
+import type {
+  ApiValidationError,
+  FilterOption,
+  SearchFilters,
+  SearchOptionsResponse,
+  SearchResponse,
+} from './types';
+
+export type * from './types';
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-export * from '../api/types';
+const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 
-// 1. Tipos do Contrato (Front <-> API Rails)
+// ============================================================================
+// 1. Adaptação de Opções e Simulação (Mock)
+// ============================================================================
 
-export interface FilterOption {
-  id: number;
-  name: string;
-}
-
-export interface SearchOptionsResponse {
+type RawSearchOptions = {
   cities: FilterOption[];
-  occasions: FilterOption[];
-  vibes: FilterOption[];
-  cuisines: FilterOption[];
-  amenities: FilterOption[];
+  occasions?: FilterOption[];
+  vibes?: FilterOption[];
+  cuisines?: FilterOption[];
+  amenities?: FilterOption[];
+  tags?: {
+    occasion?: FilterOption[];
+    vibe?: FilterOption[];
+    cuisine?: FilterOption[];
+    amenity?: FilterOption[];
+  };
+};
+
+/**
+ * Garante que tanto o formato do mock.json (tags.occasion, etc.)
+ * quanto listas no plural funcionem no SearchFilters.
+ */
+function normalizeSearchOptions(raw: RawSearchOptions): SearchOptionsResponse {
+  return {
+    cities: raw.cities ?? [],
+    occasions: raw.occasions ?? raw.tags?.occasion ?? [],
+    vibes: raw.vibes ?? raw.tags?.vibe ?? [],
+    cuisines: raw.cuisines ?? raw.tags?.cuisine ?? [],
+    amenities: raw.amenities ?? raw.tags?.amenity ?? [],
+  };
 }
 
-export interface SearchFilters {
-  city_id?: number | null;
-  occasions?: number[];
-  vibes?: number[];
-  cuisines?: number[];
-  amenities?: number[];
-  price_range?: number | null;
-  min_rating?: number | null;
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export interface RestaurantResult {
-  id: number;
-  name: string;
-  city: string;
-  neighborhood: string;
-  price_range: number;
-  average_rating: number;
-  /** Porcentagem de compatibilidade (0 a 100) ou null quando ordenado por nota (Fluxo 1a) */
-  compatibility: number | null;
-  matched_tags: string[];
-  /** Selo "Novidade" para restaurantes aprovados há menos de 30 dias (RF23) */
-  is_new: boolean;
+async function mockSearchRestaurants(
+  filters: SearchFilters
+): Promise<SearchResponse> {
+  await delay(200);
+
+  const baseSearch = mockData.search as SearchResponse;
+  let results = [...baseSearch.results];
+
+  // Filtra por cidade cruzando o city_id com mockData.search_options.cities
+  if (filters.city_id) {
+    const selectedCity = mockData.search_options.cities.find(
+      (city) => city.id === filters.city_id
+    );
+    results = selectedCity
+      ? results.filter((item) => item.city === selectedCity.name)
+      : [];
+  }
+
+  if (filters.price_range) {
+    results = results.filter(
+      (item) => item.price_range === filters.price_range
+    );
+  }
+
+  if (filters.min_rating) {
+    results = results.filter(
+      (item) => item.average_rating >= filters.min_rating!
+    );
+  }
+
+  // Simula o Fluxo 5c (nenhum resultado + sugestão) ao combinar comodidades com ocasião ou vibe
+  if (
+    filters.amenities &&
+    filters.amenities.length > 0 &&
+    ((filters.occasions && filters.occasions.length > 0) ||
+      (filters.vibes && filters.vibes.length > 0))
+  ) {
+    return {
+      ordering: 'compatibility',
+      results: [],
+      suggestion: {
+        remove: 'amenities',
+        would_return: baseSearch.results.length,
+      },
+    };
+  }
+
+  const hasContext = Boolean(
+    (filters.occasions && filters.occasions.length > 0) ||
+      (filters.vibes && filters.vibes.length > 0) ||
+      (filters.cuisines && filters.cuisines.length > 0) ||
+      filters.price_range
+  );
+
+  // Fluxo 1a: sem critérios de contexto, ordena por nota e omite compatibilidade
+  if (!hasContext) {
+    return {
+      ordering: 'rating',
+      results: results
+        .sort((a, b) => b.average_rating - a.average_rating)
+        .map((item) => ({ ...item, compatibility: null })),
+      suggestion: null,
+    };
+  }
+
+  return {
+    ordering: baseSearch.ordering,
+    results,
+    suggestion: baseSearch.suggestion,
+  };
 }
 
-export interface SearchSuggestion {
-  /** Nome do filtro sugerido para remoção no Fluxo 5c (ex: "amenities") */
-  remove: string;
-  would_return: number;
-}
-
-export interface SearchResponse {
-  ordering: 'compatibility' | 'rating';
-  results: RestaurantResult[];
-  suggestion: SearchSuggestion | null;
-}
-
-export interface ApiValidationError {
-  error: string;
-  fields: string[];
-}
-
-
+// ============================================================================
 // 2. Tratamento de Erros da API
+// ============================================================================
 
 export class ApiError extends Error {
   status: number;
@@ -77,7 +142,6 @@ async function handleResponse<T>(response: Response): Promise<T> {
     return response.json() as Promise<T>;
   }
 
-  // Trata erro 422 (parâmetro inválido, ex: city_id inexistente)
   if (response.status === 422) {
     const errorData = (await response.json()) as ApiValidationError;
     throw new ApiError(
@@ -93,13 +157,13 @@ async function handleResponse<T>(response: Response): Promise<T> {
   );
 }
 
-
+// ============================================================================
 // 3. Montagem da Query String (RN-C01 e formato Rails)
+// ============================================================================
 
 function buildSearchQueryString(filters: SearchFilters): string {
   const params = new URLSearchParams();
 
-  // RN-C01: filtros vazios, nulos ou undefined são ignorados
   if (filters.city_id !== undefined && filters.city_id !== null) {
     params.append('city_id', String(filters.city_id));
   }
@@ -112,13 +176,9 @@ function buildSearchQueryString(filters: SearchFilters): string {
     params.append('min_rating', String(filters.min_rating));
   }
 
-  // O Rails espera arrays no formato chave[]=valor (ex: occasions[]=8&vibes[]=13)
-  const arrayFields: Array<keyof Pick<SearchFilters, 'occasions' | 'vibes' | 'cuisines' | 'amenities'>> = [
-    'occasions',
-    'vibes',
-    'cuisines',
-    'amenities',
-  ];
+  const arrayFields: Array<
+    keyof Pick<SearchFilters, 'occasions' | 'vibes' | 'cuisines' | 'amenities'>
+  > = ['occasions', 'vibes', 'cuisines', 'amenities'];
 
   for (const field of arrayFields) {
     const values = filters[field];
@@ -132,14 +192,16 @@ function buildSearchQueryString(filters: SearchFilters): string {
   return params.toString();
 }
 
-
+// ============================================================================
 // 4. Funções de Chamada aos Endpoints (UC-C04)
-/**
- * Busca cidades e tags disponíveis para preencher os filtros da tela.
- * Endpoint: GET /api/v1/search_options
- */
+// ============================================================================
 
 export async function getSearchOptions(): Promise<SearchOptionsResponse> {
+  if (USE_MOCK) {
+    await delay(150);
+    return normalizeSearchOptions(mockData.search_options);
+  }
+
   const response = await fetch(`${API_BASE_URL}/api/v1/search_options`, {
     method: 'GET',
     headers: {
@@ -147,16 +209,17 @@ export async function getSearchOptions(): Promise<SearchOptionsResponse> {
     },
   });
 
-  return handleResponse<SearchOptionsResponse>(response);
+  const data = await handleResponse<RawSearchOptions>(response);
+  return normalizeSearchOptions(data);
 }
 
-/**
- * Busca restaurantes conforme os critérios selecionados pelo usuário.
- * Endpoint: GET /api/v1/restaurants/search
- */
 export async function searchRestaurants(
   filters: SearchFilters = {}
 ): Promise<SearchResponse> {
+  if (USE_MOCK) {
+    return mockSearchRestaurants(filters);
+  }
+
   const queryString = buildSearchQueryString(filters);
   const url = queryString
     ? `${API_BASE_URL}/api/v1/restaurants/search?${queryString}`
