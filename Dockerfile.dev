@@ -1,0 +1,8 @@
+# Imagem de desenvolvimento do front. Não copia o código: o docker-compose
+# monta o diretório do projeto em /app, então o Vite serve os arquivos do
+# Windows com hot reload.
+FROM node:24-slim
+
+WORKDIR /app
+
+EXPOSE 5173
